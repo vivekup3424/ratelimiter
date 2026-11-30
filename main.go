@@ -1,8 +1,3 @@
-// A tiny token bucket simulation.
-//
-// The idea: a bucket holds up to `capacity` tokens. Tokens drip back in at
-// `refillRate` tokens per second. Every request takes one token. If the
-// bucket is empty, the request is rejected.
 package main
 
 import (
@@ -11,35 +6,35 @@ import (
 )
 
 type TokenBucket struct {
-	capacity   float64   // most tokens the bucket can hold (the burst size)
-	tokens     float64   // tokens available right now
-	refillRate float64   // tokens added per second
-	lastRefill time.Time // when we last topped the bucket up
+	capacity   float64
+	tokens     float64
+	refillRate float64
+	lastRefill time.Time
 }
 
 func NewTokenBucket(capacity, refillRate float64) *TokenBucket {
 	return &TokenBucket{
 		capacity:   capacity,
-		tokens:     capacity, // start full
+		tokens:     capacity,
 		refillRate: refillRate,
 		lastRefill: time.Now(),
 	}
 }
 
-func (b *TokenBucket) refill() {
-	now := time.Now()
+func (b *TokenBucket) AllowAt(now time.Time) bool {
 	elapsed := now.Sub(b.lastRefill).Seconds()
 	b.tokens = min(b.capacity, b.tokens+elapsed*b.refillRate)
 	b.lastRefill = now
-}
 
-func (b *TokenBucket) Allow() bool {
-	b.refill()
 	if b.tokens >= 1 {
 		b.tokens--
 		return true
 	}
 	return false
+}
+
+func (b *TokenBucket) Allow() bool {
+	return b.AllowAt(time.Now())
 }
 
 func main() {
