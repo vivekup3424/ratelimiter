@@ -1,8 +1,17 @@
 services:
   app:
     build: .
+    environment:
+      REDIS_ADDR: redis:6379
     deploy:
       replicas: 3
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
 
   nginx:
     image: nginx:1.29-alpine

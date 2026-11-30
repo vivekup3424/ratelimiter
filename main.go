@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 type TokenBucket struct {
@@ -115,13 +119,24 @@ func ceilSeconds(d time.Duration) int {
 }
 
 func main() {
-	limiter := NewLimiter(5, 1)
+	var allow func(ctx context.Context, key string) (Result, error)
 
-	go func() {
-		for range time.Tick(time.Minute) {
-			limiter.Cleanup(time.Now())
+	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
+		rl := NewRedisLimiter(redis.NewClient(&redis.Options{Addr: addr}), 5, 1)
+		allow = rl.Allow
+		fmt.Println("using redis at", addr)
+	} else {
+		limiter := NewLimiter(5, 1)
+		go func() {
+			for range time.Tick(time.Minute) {
+				limiter.Cleanup(time.Now())
+			}
+		}()
+		allow = func(_ context.Context, key string) (Result, error) {
+			return limiter.Allow(key), nil
 		}
-	}()
+		fmt.Println("using in-memory buckets")
+	}
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -129,7 +144,13 @@ func main() {
 			ip = r.RemoteAddr
 		}
 
-		res := limiter.Allow(ip)
+		res, err := allow(r.Context(), ip)
+		if err != nil {
+			log.Printf("rate limiter: %v", err)
+			http.Error(w, "rate limiter unavailable", http.StatusServiceUnavailable)
+			return
+		}
+
 		h := w.Header()
 		h.Set("X-RateLimit-Limit", strconv.Itoa(res.Limit))
 		h.Set("X-RateLimit-Remaining", strconv.Itoa(res.Remaining))
