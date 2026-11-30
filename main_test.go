@@ -1,6 +1,8 @@
 package main
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -38,5 +40,27 @@ func TestRefill(t *testing.T) {
 
 	if b.AllowAt(start.Add(1 * time.Second)) {
 		t.Fatal("after 1s, second request: want rejected, got allowed")
+	}
+}
+
+func TestConcurrentAllow(t *testing.T) {
+	b := NewTokenBucket(10, 1)
+	start := b.lastRefill
+
+	var allowed atomic.Int64
+	var wg sync.WaitGroup
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if b.AllowAt(start) {
+				allowed.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := allowed.Load(); got != 10 {
+		t.Fatalf("allowed %d requests, want 10", got)
 	}
 }

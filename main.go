@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"sync"
 	"time"
 )
 
 type TokenBucket struct {
+	mu         sync.Mutex
 	capacity   float64
 	tokens     float64
 	refillRate float64
@@ -22,6 +24,9 @@ func NewTokenBucket(capacity, refillRate float64) *TokenBucket {
 }
 
 func (b *TokenBucket) AllowAt(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	elapsed := now.Sub(b.lastRefill).Seconds()
 	b.tokens = min(b.capacity, b.tokens+elapsed*b.refillRate)
 	b.lastRefill = now
