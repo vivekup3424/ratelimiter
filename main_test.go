@@ -78,3 +78,20 @@ func TestLimiterSeparateKeys(t *testing.T) {
 		t.Fatal("bob's 1st request: want allowed, got rejected")
 	}
 }
+
+func TestCleanupRemovesFullBuckets(t *testing.T) {
+	l := NewLimiter(2, 1)
+	l.Allow("alice")
+	l.Allow("alice")
+	start := l.buckets["alice"].lastRefill
+
+	l.Cleanup(start.Add(1 * time.Second))
+	if _, ok := l.buckets["alice"]; !ok {
+		t.Fatal("after 1s: alice's bucket is not full yet, want kept")
+	}
+
+	l.Cleanup(start.Add(2 * time.Second))
+	if _, ok := l.buckets["alice"]; ok {
+		t.Fatal("after 2s: alice's bucket is full again, want removed")
+	}
+}

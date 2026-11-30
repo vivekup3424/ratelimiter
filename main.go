@@ -45,6 +45,14 @@ func (b *TokenBucket) Allow() bool {
 	return b.AllowAt(time.Now())
 }
 
+func (b *TokenBucket) IsFullAt(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	elapsed := now.Sub(b.lastRefill).Seconds()
+	return b.tokens+elapsed*b.refillRate >= b.capacity
+}
+
 type Limiter struct {
 	mu         sync.Mutex
 	buckets    map[string]*TokenBucket
@@ -72,8 +80,25 @@ func (l *Limiter) Allow(key string) bool {
 	return b.Allow()
 }
 
+func (l *Limiter) Cleanup(now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	for key, b := range l.buckets {
+		if b.IsFullAt(now) {
+			delete(l.buckets, key)
+		}
+	}
+}
+
 func main() {
 	limiter := NewLimiter(5, 1)
+
+	go func() {
+		for range time.Tick(time.Minute) {
+			limiter.Cleanup(time.Now())
+		}
+	}()
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
