@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -26,7 +28,15 @@ func NewTokenBucket(capacity, refillRate float64) *TokenBucket {
 	}
 }
 
-func (b *TokenBucket) AllowAt(now time.Time) bool {
+type Result struct {
+	Allowed    bool
+	Limit      int
+	Remaining  int
+	RetryAfter time.Duration
+	ResetAfter time.Duration
+}
+
+func (b *TokenBucket) AllowAt(now time.Time) Result {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -34,14 +44,23 @@ func (b *TokenBucket) AllowAt(now time.Time) bool {
 	b.tokens = min(b.capacity, b.tokens+elapsed*b.refillRate)
 	b.lastRefill = now
 
+	res := Result{Limit: int(b.capacity)}
 	if b.tokens >= 1 {
 		b.tokens--
-		return true
+		res.Allowed = true
+	} else {
+		res.RetryAfter = b.timeToRefill(1 - b.tokens)
 	}
-	return false
+	res.Remaining = int(b.tokens)
+	res.ResetAfter = b.timeToRefill(b.capacity - b.tokens)
+	return res
 }
 
-func (b *TokenBucket) Allow() bool {
+func (b *TokenBucket) timeToRefill(tokens float64) time.Duration {
+	return time.Duration(tokens / b.refillRate * float64(time.Second))
+}
+
+func (b *TokenBucket) Allow() Result {
 	return b.AllowAt(time.Now())
 }
 
@@ -68,7 +87,7 @@ func NewLimiter(capacity, refillRate float64) *Limiter {
 	}
 }
 
-func (l *Limiter) Allow(key string) bool {
+func (l *Limiter) Allow(key string) Result {
 	l.mu.Lock()
 	b, ok := l.buckets[key]
 	if !ok {
@@ -91,6 +110,10 @@ func (l *Limiter) Cleanup(now time.Time) {
 	}
 }
 
+func ceilSeconds(d time.Duration) int {
+	return int(math.Ceil(d.Seconds()))
+}
+
 func main() {
 	limiter := NewLimiter(5, 1)
 
@@ -106,7 +129,14 @@ func main() {
 			ip = r.RemoteAddr
 		}
 
-		if !limiter.Allow(ip) {
+		res := limiter.Allow(ip)
+		h := w.Header()
+		h.Set("X-RateLimit-Limit", strconv.Itoa(res.Limit))
+		h.Set("X-RateLimit-Remaining", strconv.Itoa(res.Remaining))
+		h.Set("X-RateLimit-Reset", strconv.Itoa(ceilSeconds(res.ResetAfter)))
+
+		if !res.Allowed {
+			h.Set("Retry-After", strconv.Itoa(ceilSeconds(res.RetryAfter)))
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}

@@ -12,12 +12,12 @@ func TestBurstThenReject(t *testing.T) {
 	start := b.lastRefill
 
 	for i := 1; i <= 3; i++ {
-		if !b.AllowAt(start) {
+		if !b.AllowAt(start).Allowed {
 			t.Fatalf("request %d: want allowed, got rejected", i)
 		}
 	}
 
-	if b.AllowAt(start) {
+	if b.AllowAt(start).Allowed {
 		t.Fatal("request 4: want rejected, got allowed")
 	}
 }
@@ -30,16 +30,35 @@ func TestRefill(t *testing.T) {
 		b.AllowAt(start)
 	}
 
-	if b.AllowAt(start.Add(500 * time.Millisecond)) {
+	if b.AllowAt(start.Add(500 * time.Millisecond)).Allowed {
 		t.Fatal("after 0.5s: want rejected, got allowed")
 	}
 
-	if !b.AllowAt(start.Add(1 * time.Second)) {
+	if !b.AllowAt(start.Add(1 * time.Second)).Allowed {
 		t.Fatal("after 1s: want allowed, got rejected")
 	}
 
-	if b.AllowAt(start.Add(1 * time.Second)) {
+	if b.AllowAt(start.Add(1 * time.Second)).Allowed {
 		t.Fatal("after 1s, second request: want rejected, got allowed")
+	}
+}
+
+func TestResult(t *testing.T) {
+	b := NewTokenBucket(2, 2)
+	start := b.lastRefill
+
+	got := b.AllowAt(start)
+	want := Result{Allowed: true, Limit: 2, Remaining: 1, ResetAfter: 500 * time.Millisecond}
+	if got != want {
+		t.Fatalf("1st request: got %+v, want %+v", got, want)
+	}
+
+	b.AllowAt(start)
+
+	got = b.AllowAt(start.Add(200 * time.Millisecond))
+	want = Result{Allowed: false, Limit: 2, Remaining: 0, RetryAfter: 300 * time.Millisecond, ResetAfter: 800 * time.Millisecond}
+	if got != want {
+		t.Fatalf("empty bucket after 200ms: got %+v, want %+v", got, want)
 	}
 }
 
@@ -53,7 +72,7 @@ func TestConcurrentAllow(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if b.AllowAt(start) {
+			if b.AllowAt(start).Allowed {
 				allowed.Add(1)
 			}
 		}()
@@ -70,11 +89,11 @@ func TestLimiterSeparateKeys(t *testing.T) {
 
 	l.Allow("alice")
 	l.Allow("alice")
-	if l.Allow("alice") {
+	if l.Allow("alice").Allowed {
 		t.Fatal("alice's 3rd request: want rejected, got allowed")
 	}
 
-	if !l.Allow("bob") {
+	if !l.Allow("bob").Allowed {
 		t.Fatal("bob's 1st request: want allowed, got rejected")
 	}
 }
