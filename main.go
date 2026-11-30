@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -44,11 +45,43 @@ func (b *TokenBucket) Allow() bool {
 	return b.AllowAt(time.Now())
 }
 
+type Limiter struct {
+	mu         sync.Mutex
+	buckets    map[string]*TokenBucket
+	capacity   float64
+	refillRate float64
+}
+
+func NewLimiter(capacity, refillRate float64) *Limiter {
+	return &Limiter{
+		buckets:    make(map[string]*TokenBucket),
+		capacity:   capacity,
+		refillRate: refillRate,
+	}
+}
+
+func (l *Limiter) Allow(key string) bool {
+	l.mu.Lock()
+	b, ok := l.buckets[key]
+	if !ok {
+		b = NewTokenBucket(l.capacity, l.refillRate)
+		l.buckets[key] = b
+	}
+	l.mu.Unlock()
+
+	return b.Allow()
+}
+
 func main() {
-	bucket := NewTokenBucket(5, 1)
+	limiter := NewLimiter(5, 1)
 
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if !bucket.Allow() {
+		ip, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil {
+			ip = r.RemoteAddr
+		}
+
+		if !limiter.Allow(ip) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}

@@ -64,3 +64,17 @@ func TestConcurrentAllow(t *testing.T) {
 		t.Fatalf("allowed %d requests, want 10", got)
 	}
 }
+
+func TestLimiterSeparateKeys(t *testing.T) {
+	l := NewLimiter(2, 1)
+
+	l.Allow("alice")
+	l.Allow("alice")
+	if l.Allow("alice") {
+		t.Fatal("alice's 3rd request: want rejected, got allowed")
+	}
+
+	if !l.Allow("bob") {
+		t.Fatal("bob's 1st request: want allowed, got rejected")
+	}
+}
