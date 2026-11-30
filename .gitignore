@@ -5,7 +5,7 @@
 *.so
 *.dylib
 /bin/
-/demo
+/ratelimiter
 
 # Test and coverage output
 *.test
