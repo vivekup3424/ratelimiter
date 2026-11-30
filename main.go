@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"log"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -43,11 +45,16 @@ func (b *TokenBucket) Allow() bool {
 }
 
 func main() {
-	bucket := NewTokenBucket(5, 2)
+	bucket := NewTokenBucket(5, 1)
 
-	for i := 1; i <= 20; i++ {
-		ok := bucket.Allow()
-		fmt.Printf("request %2d  allowed=%-5v  tokens left=%.2f\n", i, ok, bucket.tokens)
-		time.Sleep(100 * time.Millisecond)
-	}
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !bucket.Allow() {
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
+		fmt.Fprintln(w, "ok")
+	})
+
+	fmt.Println("listening on http://localhost:8080")
+	log.Fatal(http.ListenAndServe(":8080", nil))
 }
