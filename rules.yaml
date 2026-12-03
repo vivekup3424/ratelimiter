@@ -1,0 +1,21 @@
+rules:
+  - name: login
+    match:
+      path: /login
+      method: POST
+    key: ip
+    limit: 5
+    per: 1m
+
+  - name: api
+    match:
+      path_prefix: /api/
+    key: header:X-API-Key
+    limit: 100
+    per: 1m
+    burst: 20
+
+  - name: default
+    key: ip
+    limit: 60
+    per: 1m

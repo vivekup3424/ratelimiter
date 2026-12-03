@@ -3,6 +3,9 @@ services:
     build: .
     environment:
       REDIS_ADDR: redis:6379
+      RULES_FILE: /rules.yaml
+    volumes:
+      - ./rules.yaml:/rules.yaml:ro
     deploy:
       replicas: 3
     depends_on:

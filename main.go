@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -118,33 +117,56 @@ func ceilSeconds(d time.Duration) int {
 	return int(math.Ceil(d.Seconds()))
 }
 
-func main() {
-	var allow func(ctx context.Context, key string) (Result, error)
+type allowFunc func(ctx context.Context, key string) (Result, error)
 
+func main() {
+	rules := []Rule{{Name: "default", Capacity: 5, RefillRate: 1}}
+	if path := os.Getenv("RULES_FILE"); path != "" {
+		var err error
+		rules, err = LoadRules(path)
+		if err != nil {
+			log.Fatalf("loading rules: %v", err)
+		}
+	}
+
+	allowers := map[string]allowFunc{}
 	if addr := os.Getenv("REDIS_ADDR"); addr != "" {
-		rl := NewRedisLimiter(redis.NewClient(&redis.Options{Addr: addr}), 5, 1)
-		allow = rl.Allow
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		for _, rule := range rules {
+			allowers[rule.Name] = NewRedisLimiter(client, rule.Capacity, rule.RefillRate).Allow
+		}
 		fmt.Println("using redis at", addr)
 	} else {
-		limiter := NewLimiter(5, 1)
+		var limiters []*Limiter
+		for _, rule := range rules {
+			l := NewLimiter(rule.Capacity, rule.RefillRate)
+			limiters = append(limiters, l)
+			allowers[rule.Name] = func(_ context.Context, key string) (Result, error) {
+				return l.Allow(key), nil
+			}
+		}
 		go func() {
 			for range time.Tick(time.Minute) {
-				limiter.Cleanup(time.Now())
+				for _, l := range limiters {
+					l.Cleanup(time.Now())
+				}
 			}
 		}()
-		allow = func(_ context.Context, key string) (Result, error) {
-			return limiter.Allow(key), nil
-		}
 		fmt.Println("using in-memory buckets")
 	}
 
+	for _, rule := range rules {
+		fmt.Printf("rule %q: burst %g, refills %g/s\n", rule.Name, rule.Capacity, rule.RefillRate)
+	}
+
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
+		rule, key, ok := SelectRule(rules, r)
+		if !ok {
+			fmt.Fprintln(w, "ok")
+			return
 		}
 
-		res, err := allow(r.Context(), ip)
+		res, err := allowers[rule.Name](r.Context(), rule.Name+":"+key)
 		if err != nil {
 			log.Printf("rate limiter: %v", err)
 			http.Error(w, "rate limiter unavailable", http.StatusServiceUnavailable)
@@ -152,6 +174,7 @@ func main() {
 		}
 
 		h := w.Header()
+		h.Set("X-RateLimit-Rule", rule.Name)
 		h.Set("X-RateLimit-Limit", strconv.Itoa(res.Limit))
 		h.Set("X-RateLimit-Remaining", strconv.Itoa(res.Remaining))
 		h.Set("X-RateLimit-Reset", strconv.Itoa(ceilSeconds(res.ResetAfter)))

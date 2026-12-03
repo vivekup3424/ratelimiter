@@ -11,7 +11,7 @@ Set Theme "Catppuccin Mocha"
 Hide
 Type "export PS1='$ ' && docker compose up -d --build --wait > /dev/null 2>&1 && docker compose exec -T redis redis-cli FLUSHALL > /dev/null && clear"
 Enter
-Wait@300s /\$ $/
+Wait@300s /\$\s*$/
 Show
 
 Type "# 3 copies of the server behind nginx, all sharing one bucket in Redis:"
@@ -34,4 +34,4 @@ Sleep 3s
 Hide
 Type "docker compose down > /dev/null 2>&1"
 Enter
-Wait@120s /\$ $/
+Wait@120s /\$\s*$/
